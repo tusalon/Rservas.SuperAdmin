@@ -27,6 +27,7 @@ vm.createContext(contexto);
 vm.runInContext(trozo('// Igual que parseFechaLocal', 'function calcularCobros'), contexto);
 vm.runInContext(trozo('function _fechaCorta', 'function _filaCobro'), contexto);
 vm.runInContext(trozo('// ==================== FECHA DEL SIGUIENTE PAGO', '// ==================== FIN FECHA DEL SIGUIENTE PAGO'), contexto);
+vm.runInContext(trozo('function avisoEstadoPago', '// ==================== FIN AVISO DE ESTADO'), contexto);
 vm.runInContext(trozo('function resumenUsoSalon', 'window.resumenUsoSalon'), contexto);
 vm.runInContext(trozo('// ==================== USO DE LA APP', '// ==================== FIN USO DE LA APP')
     + '\nthis.grupoUso = grupoUso; this.resumenGruposUso = resumenGruposUso;', contexto);
@@ -55,6 +56,17 @@ assert.equal(montoSugeridoPago({ monto_ultimo_pago: 700 }), 1000, 'un pago rebaj
 assert.equal(montoSugeridoPago({ monto_ultimo_pago: 3000 }), 1000, 'un pago de varios meses no es referencia');
 assert.equal(montoSugeridoPago({ monto_ultimo_pago: 1500 }, 3), 4500, 'tres meses, sin descuento');
 assert.equal(montoSugeridoPago(undefined), 1000);
+
+// --- un pago deja activo el salon, este como este ---
+const { avisoEstadoPago } = contexto;
+assert.equal(avisoEstadoPago({ estado_suscripcion: 'activa' }), '', 'activo: no hay nada que avisar');
+assert.match(avisoEstadoPago({ estado_suscripcion: 'trial' }), /en prueba.*queda activo/);
+assert.match(avisoEstadoPago({ estado_suscripcion: 'suspendida' }), /suspendido.*queda activo/);
+assert.match(avisoEstadoPago({ estado_suscripcion: 'inactiva' }), /de baja.*queda activo/);
+assert.equal(avisoEstadoPago(undefined), '');
+// Los botones viejos no pueden volver: anotaban un pago sin preguntar.
+assert.ok(!/activarDesdeTrial|reactivarNegocio/.test(source), 'Activar y Reactivar ya no existen');
+assert.equal((source.match(/>Registrar pago<\/button>/g) || []).length, 1, 'un solo boton de cobro, el de botonRegistrarPago');
 
 // --- grupo de uso (fechas relativas a hoy de verdad: diasHastaPago usa el reloj) ---
 const ahora = new Date();

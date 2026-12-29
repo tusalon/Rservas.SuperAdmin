@@ -554,24 +554,38 @@ async function refrescarNegocio(id, cambiosLocales = {}) {
     repintarPanel();
 }
 
-async function activarDesdeTrial(id, nombreNegocio) {
-    if (!confirm(`✅ ¿Activar negocio?\n\nNegocio: ${nombreNegocio}\n\nPasará de "Prueba" a "ACTIVO".\n\nPróximo pago en ${DIAS_POR_DEFECTO} días.`)) return;
-    
-    const nuevaFecha = calcularFechaMasDias(DIAS_POR_DEFECTO);
-    
+// "Activar" y "Reactivar" ya no existen: daban 15 dias y anotaban un pago sin
+// preguntar si se habia cobrado. Cobrar es siempre "Registrar pago", que deja
+// el salon activo. Lo que NO es un cobro tiene estas dos acciones en "Mas".
+
+// Mas dias de prueba sin anotar ningun pago: sigue en prueba.
+async function extenderPrueba(id, nombreNegocio, fechaActual = '') {
+    const base = baseSiguientePago(fechaActual);
+    const nuevaFecha = _isoFecha(new Date(base.getFullYear(), base.getMonth(), base.getDate() + DIAS_POR_DEFECTO));
+    if (!confirm(`¿Dar ${DIAS_POR_DEFECTO} días más de prueba a ${nombreNegocio}?\n\nSigue en prueba, sin anotar ningún pago, hasta el ${_fechaCorta(nuevaFecha)}.`)) return;
     try {
         const { error } = await window.supabase
             .from('suscripciones')
-            .update({ 
-                estado: 'activa',
-                fecha_renovacion: nuevaFecha,
-                monto_ultimo_pago: PRECIO_MENSUAL,
-                fecha_ultimo_pago: new Date().toISOString()
-            })
-            .eq('negocio_id', id);
-        
+            .update({ fecha_renovacion: nuevaFecha })
+            .eq('negocio_id', id)
+            .eq('estado', 'trial');
         if (error) throw error;
-        alert(`✅ Negocio activado. Próximo pago: ${nuevaFecha}`);
+        await refrescarNegocio(id);
+    } catch (error) {
+        alert('❌ Error: ' + error.message);
+    }
+}
+
+// Deshace "Suspender" sin tocar la fecha ni anotar un pago.
+async function quitarSuspension(id, nombreNegocio) {
+    if (!confirm(`¿Quitar la suspensión de ${nombreNegocio}?\n\nVuelve a estar activo con la fecha de pago que ya tenía. No se anota ningún pago.`)) return;
+    try {
+        const { error } = await window.supabase
+            .from('suscripciones')
+            .update({ estado: 'activa' })
+            .eq('negocio_id', id)
+            .eq('estado', 'suspendida');
+        if (error) throw error;
         await refrescarNegocio(id);
     } catch (error) {
         alert('❌ Error: ' + error.message);
@@ -589,30 +603,6 @@ async function suspenderNegocio(id, nombreNegocio) {
         
         if (error) throw error;
         alert('✅ Negocio suspendido correctamente');
-        await refrescarNegocio(id);
-    } catch (error) {
-        alert('❌ Error: ' + error.message);
-    }
-}
-
-async function reactivarNegocio(id, nombreNegocio) {
-    if (!confirm(`▶️ ¿Reactivar ${nombreNegocio}?\n\nSe generará un nuevo período de ${DIAS_POR_DEFECTO} días.`)) return;
-    
-    const nuevaFecha = calcularFechaMasDias(DIAS_POR_DEFECTO);
-    
-    try {
-        const { error } = await window.supabase
-            .from('suscripciones')
-            .update({ 
-                estado: 'activa',
-                fecha_renovacion: nuevaFecha,
-                monto_ultimo_pago: PRECIO_MENSUAL,
-                fecha_ultimo_pago: new Date().toISOString()
-            })
-            .eq('negocio_id', id);
-        
-        if (error) throw error;
-        alert(`✅ Negocio reactivado. Próximo pago: ${nuevaFecha}`);
         await refrescarNegocio(id);
     } catch (error) {
         alert('❌ Error: ' + error.message);
@@ -1052,6 +1042,15 @@ function textoPlazoPago(fechaActual, fechaNueva) {
 }
 // ==================== FIN FECHA DEL SIGUIENTE PAGO ====================
 
+// Un pago deja el salon activo, este como este. Se avisa antes de guardar.
+function avisoEstadoPago(n) {
+    const estado = n?.estado_suscripcion;
+    if (!estado || estado === 'activa') return '';
+    const ahora = { trial: 'está en prueba', suspendida: 'está suspendido', inactiva: 'está de baja' }[estado] || `está como "${estado}"`;
+    return `Ahora ${ahora}. Al guardar el pago queda activo.`;
+}
+// ==================== FIN AVISO DE ESTADO ====================
+
 // El pago que se esta anotando, para los botones de plazo y la comprobacion al guardar.
 let pagoEnCurso = null;
 
@@ -1088,7 +1087,7 @@ function abrirModalPagadoHasta(id, nombreNegocio, fechaActual = '') {
         <div class="bg-white rounded-xl shadow-xl w-full max-w-md p-5 max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div class="flex items-start justify-between gap-3 mb-4">
                 <div>
-                    <h3 class="text-lg font-bold text-gray-900">Pagado hasta</h3>
+                    <h3 class="text-lg font-bold text-gray-900">Registrar pago</h3>
                     <p class="text-sm text-gray-500">${escapeHtml(nombreNegocio)}</p>
                 </div>
                 <button type="button" onclick="document.getElementById('modal-pagado-hasta')?.remove()" aria-label="Cerrar" class="-mr-2 -mt-1 inline-flex items-center justify-center w-11 h-11 md:w-9 md:h-9 rounded-md text-gray-600 hover:bg-gray-100 text-2xl leading-none">&times;</button>
@@ -1109,6 +1108,7 @@ function abrirModalPagadoHasta(id, nombreNegocio, fechaActual = '') {
                 <span><strong>Descuento de cumpleaños (${DESCUENTO_CUMPLE_ADMIN} %)</strong><br>Cumple el ${cumplePago.dia} de ${MESES_CUMPLE[cumplePago.mes - 1]}. Deja el monto en ${montoConDescuentoCumple()} y anota que ya se aplicó este año.</span>
             </label>` : ''}
             <p id="pagado-hasta-resumen" class="text-sm text-gray-700 mt-3">${escapeHtml(textoPlazoPago(fechaActual, fechaBase))}</p>
+            ${avisoEstadoPago(negocioPago) ? `<p class="text-sm text-purple-900 mt-1">${avisoEstadoPago(negocioPago)}</p>` : ''}
             <div class="flex gap-2 mt-5">
                 <button type="button" onclick="document.getElementById('modal-pagado-hasta')?.remove()" class="flex-1 px-4 py-2 rounded-lg bg-gray-100 text-gray-700 font-medium hover:bg-gray-200">Cancelar</button>
                 <button type="button" onclick="window.guardarPagadoHasta(${jsArg(id)})" class="flex-1 px-4 py-2 rounded-lg bg-purple-700 text-white font-medium hover:bg-purple-800">Guardar</button>
@@ -1116,7 +1116,7 @@ function abrirModalPagadoHasta(id, nombreNegocio, fechaActual = '') {
         </div>
     `;
     document.body.appendChild(modal);
-    prepararModal(modal, 'Pagado hasta');
+    prepararModal(modal, 'Registrar pago');
 }
 
 async function guardarPagadoHasta(id) {
@@ -1152,16 +1152,15 @@ async function guardarPagadoHasta(id) {
 
         if (error) throw error;
 
-        // Un pago deja la suscripcion activa. Antes solo cambiaba la fecha y el salon seguia en
-        // "trial": RomaCrece (y sus funciones de IA) exigen estado "activa" y le decian "mensualidad
-        // no activa" a quien ya habia pagado. Solo pasa de trial a activa: una suscripcion suspendida
-        // o cancelada se reactiva a mano con su boton.
+        // Un pago deja la suscripcion activa, viniera de prueba, suspendida o baja: es el unico
+        // boton de cobro. (RomaCrece y sus funciones de IA exigen estado "activa".) Va aparte
+        // del pago para que, si falla, el pago no se pierda y se avise.
         const { error: errorEstado } = await window.supabase
             .from('suscripciones')
             .update({ estado: 'activa' })
             .eq('negocio_id', id)
-            .eq('estado', 'trial');
-        if (errorEstado) console.warn('No se pudo pasar la suscripción a activa:', errorEstado);
+            .neq('estado', 'activa');
+        if (errorEstado) alert(`El pago quedó anotado, pero no se pudo activar el salón (${errorEstado.message}). Vuelve a intentarlo.`);
 
         // El pago ya esta guardado: si anotar el descuento falla, se avisa y se
         // podra volver a marcar, pero no se pierde el pago.
@@ -1174,7 +1173,7 @@ async function guardarPagadoHasta(id) {
             else cambios = { cumple_descuento_anio: anio };
         }
         document.getElementById('modal-pagado-hasta')?.remove();
-        alert(`Pago actualizado. Pagado hasta: ${fecha}${avisoCumple}`);
+        alert(`Pago registrado. Pagado hasta el ${_fechaCorta(fecha)}.${avisoCumple}`);
         await refrescarNegocio(id, cambios);
     } catch (error) {
         alert('Error actualizando pago: ' + error.message);
@@ -1763,7 +1762,7 @@ function nombreSalonTocable(n, clases = 'font-medium text-gray-900') {
 window.nombreSalonTocable = nombreSalonTocable;
 
 function botonRegistrarPago(n, clases = BTN_PRI) {
-    return `<button type="button" onclick="window.abrirModalPagadoHasta(${jsArg(n.id)}, ${jsArg(n.nombre)}, ${jsArg(fechaPagoDe(n))})" class="${clases}">Registrar pago</button>`;
+    return `<button type="button" onclick="window.abrirModalPagadoHasta(${jsArg(n.id)}, ${jsArg(n.nombre)}, ${jsArg(fechaPagoDe(n) || '')})" class="${clases}">Registrar pago</button>`;
 }
 
 // ==================== ALERTA DE ACTIVIDAD ====================
@@ -2856,7 +2855,7 @@ function calcularBandejaHoy() {
             detalle: `${cuando}: salúdala y recuérdale su ${DESCUENTO_CUMPLE_ADMIN} % de descuento en la suscripción.`,
             acciones: [
                 enlaceWhatsApp(n, 'WhatsApp', 'cumpleanos'),
-                `<button type="button" onclick="window.abrirModalPagadoHasta(${jsArg(n.id)}, ${jsArg(n.nombre)}, ${jsArg(fechaPagoDe(n) || '')})" class="${BTN_SEC}">Registrar pago</button>`,
+                botonRegistrarPago(n, BTN_SEC),
             ],
         });
     });
@@ -3195,13 +3194,8 @@ function tarjetaNegocio(n, posicion) {
         </div>`;
     const cargando = !actividadReservasCargada;
 
-    // Accion principal segun el estado; el resto, en "Mas".
-    const principal = n.estado_suscripcion === 'trial'
-        ? `<button type="button" onclick="window.activarDesdeTrial(${jsArg(n.id)}, ${jsArg(n.nombre)})" class="${BTN_PRI}">Activar</button>`
-        : n.estado_suscripcion === 'suspendida'
-            ? `<button type="button" onclick="window.reactivarNegocio(${jsArg(n.id)}, ${jsArg(n.nombre)})" class="${BTN_PRI}">Reactivar</button>`
-            : '';
-    const pagadoHasta = `<button type="button" onclick="window.abrirModalPagadoHasta(${jsArg(n.id)}, ${jsArg(n.nombre)}, ${jsArg(fechaPago || '')})" class="${principal ? BTN_SEC : BTN_PRI}">Pagado hasta</button>`;
+    // Un solo boton de cobro, igual para cualquier estado; el resto, en "Mas".
+    const registrarPago = botonRegistrarPago(n);
 
     const mas = menuDesplegable('Más', `
         ${itemMenu('Mensaje de bienvenida', `window.generarMensajeCliente(${jsArg(n)})`)}
@@ -3210,6 +3204,8 @@ function tarjetaNegocio(n, posicion) {
         ${itemMenu(esPendiente ? 'Quitar marca' : 'Marcar para revisar', `window.togglePendiente(${jsArg(n.id)})`)}
         ${itemMenu('Cambiar contraseña', `window.abrirModalCambiarPassword(${jsArg(n.id)}, ${jsArg(n.nombre)})`)}
         ${n.estado_suscripcion === 'activa' ? itemMenu('Suspender', `window.suspenderNegocio(${jsArg(n.id)}, ${jsArg(n.nombre)})`) : ''}
+        ${n.estado_suscripcion === 'suspendida' ? itemMenu('Quitar suspensión (sin pago)', `window.quitarSuspension(${jsArg(n.id)}, ${jsArg(n.nombre)})`) : ''}
+        ${n.estado_suscripcion === 'trial' ? itemMenu(`Dar ${DIAS_POR_DEFECTO} días más de prueba`, `window.extenderPrueba(${jsArg(n.id)}, ${jsArg(n.nombre)}, ${jsArg(fechaPago || '')})`) : ''}
         ${itemMenu(n.archivado ? 'Restaurar de archivados' : 'Archivar', `window.alternarArchivadoNegocio(${jsArg(n.id)}, ${jsArg(n.nombre)}, ${n.archivado === true})`)}
         ${itemMenu(esEliminado ? 'Volver a mostrar' : 'Ocultar de la lista', `window.toggleEliminado(${jsArg(n.id)})`)}
         <div role="separator" class="my-1 border-t border-gray-200"></div>
@@ -3247,8 +3243,7 @@ function tarjetaNegocio(n, posicion) {
             ${window.renderFichaComercial ? window.renderFichaComercial(n) : ''}
 
             <div class="mt-3 flex flex-wrap items-center gap-2">
-                ${principal}
-                ${pagadoHasta}
+                ${registrarPago}
                 <button type="button" onclick="abrirWhatsAppConPlantilla(${jsArg(n.id)})" class="${BTN_SEC}">WhatsApp</button>
                 ${mas}
                 ${ultimoContacto ? `<span class="text-xs text-gray-600">${escapeHtml(ultimoContacto)}</span>` : ''}
@@ -3555,9 +3550,9 @@ async function notificarTurnosManana() {
 window.buscarNegocio = buscarNegocio;
 window.limpiarBusqueda = limpiarBusqueda;
 window.filtrarPorEstado = filtrarPorEstado;
-window.activarDesdeTrial = activarDesdeTrial;
+window.extenderPrueba = extenderPrueba;
 window.suspenderNegocio = suspenderNegocio;
-window.reactivarNegocio = reactivarNegocio;
+window.quitarSuspension = quitarSuspension;
 window.inactivarNegocio = inactivarNegocio;
 window.borrarNegocioCompleto = borrarNegocioCompleto;
 window.reiniciarNegocioCompleto = reiniciarNegocioCompleto;
