@@ -1852,25 +1852,38 @@ function cuandoVencePago(n) {
 function resumenUsoSalon(n) {
     const a = window.obtenerAuditoriaComercial?.(n.id);
     const f = actividadPorNegocio[n.id] || {};
+    const r30 = Number(a?.reservations30 ?? f.reservas_30 ?? 0);
+    const r90 = Number(a?.reservations90 ?? f.reservas_90 ?? 0);
+    const futuras = Number(a?.futureAppointments ?? f.citas_futuras ?? 0);
+    const ultima = a?.lastPastAppointment || f.ultima_cita || null;
+    // Dias desde la ultima cita ya pasada (no cancelada).
+    const diasUltima = ultima ? -diasHastaPago(ultima) : null;
     return {
-        r30: Number(a?.reservations30 ?? f.reservas_30 ?? 0),
+        r30,
         total: Number(a?.total ?? f.reservas_total ?? 0),
-        futuras: Number(a?.futureAppointments ?? f.citas_futuras ?? 0),
-        ultima: a?.lastPastAppointment || f.ultima_cita || null,
+        futuras,
+        ultima,
+        // "Usa la app" no es solo sacar citas nuevas (r30 cuenta las CREADAS en 30 dias): un
+        // salon con citas agendadas para adelante, o que atendio una hace poco, la esta usando
+        // aunque esas citas se hubieran creado antes. Sin esto, Chabe Nails Cafe (cita ayer y
+        // manana, 0 creadas en 30 dias) salia como "Dormida" y "sin actividad".
+        usa: r30 > 0 || futuras > 0 || (diasUltima != null && diasUltima <= 30),
+        usoEn90: r90 > 0 || futuras > 0 || (diasUltima != null && diasUltima <= 90),
     };
 }
 window.resumenUsoSalon = resumenUsoSalon;
 
 // ==================== USO DE LA APP ====================
 // Un grupo por salon, cruzando si paga con si recibe citas. Mismo criterio que
-// la consulta de lealtad hecha en la base el 25-12-2026: "usa" = alguna cita
-// sacada en los ultimos 30 dias; "al dia" = plan activo con fecha sin vencer.
+// la consulta de lealtad de la base: "usa" = alguna cita sacada en los ultimos
+// 30 dias, alguna cita agendada para adelante o una atendida en los ultimos 30
+// dias (ver resumenUsoSalon); "al dia" = plan activo con fecha sin vencer.
 const GRUPOS_USO = [
-    ['paga_usa', 'Paga y usa', 'verde', 'Plan al día y con citas en los últimos 30 días.'],
-    ['paga_no_usa', 'Paga y no usa', 'ambar', 'Plan al día pero sin citas en 30 días: puede darse de baja.'],
+    ['paga_usa', 'Paga y usa', 'verde', 'Plan al día y con citas recientes o agendadas.'],
+    ['paga_no_usa', 'Paga y no usa', 'ambar', 'Plan al día pero sin citas en 30 días ni agendadas: puede darse de baja.'],
     ['prueba', 'En prueba vigente', 'ambar', 'La prueba aún no terminó.'],
     ['usa_sin_pagar', 'Usa sin pagar', 'rojo', 'Recibe citas sin plan al día: pago sin anotar, fecha vieja o uso gratis.'],
-    ['dormida', 'Dormida', 'gris', 'Sin citas en 30 días, pero tuvo en los últimos 90.'],
+    ['dormida', 'Dormida', 'gris', 'Sin citas en 30 días ni agendadas, pero tuvo en los últimos 90.'],
     ['se_fue', 'Se fue', 'gris', 'Tuvo citas alguna vez; ninguna en 90 días.'],
     ['nunca', 'Nunca usó', 'gris', 'Nunca recibió una cita.'],
 ];
@@ -1878,17 +1891,14 @@ const GRUPO_USO_POR_CLAVE = Object.fromEntries(GRUPOS_USO.map(g => [g[0], g]));
 
 function grupoUso(n) {
     const uso = resumenUsoSalon(n);
-    const auditoria = window.obtenerAuditoriaComercial?.(n.id);
-    const fila = actividadPorNegocio[n.id] || {};
-    const r90 = Number(auditoria?.reservations90 ?? fila.reservas_90 ?? 0);
     const fecha = fechaPagoDe(n);
     const dias = fecha && !esFechaHeredada(fecha) ? diasHastaPago(fecha) : null;
     // Igual que Cobros: el dia del vencimiento ya cuenta como vencido.
     const vigente = dias != null && dias > 0;
-    if (n.estado_suscripcion === 'activa' && vigente) return uso.r30 > 0 ? 'paga_usa' : 'paga_no_usa';
+    if (n.estado_suscripcion === 'activa' && vigente) return uso.usa ? 'paga_usa' : 'paga_no_usa';
     if (n.estado_suscripcion === 'trial' && vigente) return 'prueba';
-    if (uso.r30 > 0) return 'usa_sin_pagar';
-    if (r90 > 0) return 'dormida';
+    if (uso.usa) return 'usa_sin_pagar';
+    if (uso.usoEn90) return 'dormida';
     return uso.total > 0 ? 'se_fue' : 'nunca';
 }
 
@@ -1933,7 +1943,7 @@ function renderUsoApp(negocios) {
             class="${filtroUso === clave ? 'bg-purple-50' : 'bg-white'} px-3 py-2.5 text-left hover:bg-gray-50 focus-visible:outline-offset-[-2px]">
             <span class="flex items-center gap-1.5 text-xs text-gray-600">${punto(tono)}${texto}</span>
             <span class="block mt-0.5 text-lg font-semibold text-gray-900 tabular-nums">${cargando ? '—' : cuenta[clave].salones}</span>
-            <span class="block text-xs text-gray-600 tabular-nums">${cargando ? '&nbsp;' : `${cuenta[clave].citas} citas en 30 d`}</span>
+            <span class="block text-xs text-gray-600 tabular-nums">${cargando ? '&nbsp;' : `${cuenta[clave].citas} citas nuevas en 30 d`}</span>
         </button>`;
     return `
         <section class="mb-4" aria-labelledby="titulo-uso">
@@ -3152,7 +3162,10 @@ window.verMasNegocios = function() {
     actualizarListaNegocios();
 };
 
-function tarjetaNegocio(n, posicion) {
+// En la lista, la tarjeta es compacta: nombre, estado, uso, citas, pago y los
+// botones. Todo lo demas (telefono, datos, ficha comercial) esta en la ficha del
+// salon, que se abre tocando el nombre y usa completa = true.
+function tarjetaNegocio(n, posicion, completa = false) {
     const [estadoTexto, estadoTono] = ESTADO_SUSCRIPCION[n.estado_suscripcion] || ESTADO_SUSCRIPCION.activa;
     const reservasHoy = getReservasDiariasPorNegocio(n.id);
     const reservasSemana = getReservasSemanaPorNegocio(n.id);
@@ -3213,6 +3226,38 @@ function tarjetaNegocio(n, posicion) {
         ${itemMenu('Reiniciar cuenta', `window.reiniciarNegocioCompleto(${jsArg(n.id)}, ${jsArg(n.nombre)})`, 'text-red-700')}
         ${itemMenu('Borrar salón', `window.borrarNegocioCompleto(${jsArg(n.id)}, ${jsArg(n.nombre)})`, 'text-red-700')}
     `);
+
+    if (!completa) {
+        const puesto = posicion && ordenActual === 'reservas' && Number(n.reservas_mes) > 0 ? ` <span class="text-gray-600">#${posicion}</span>` : '';
+        const fuerte = valor => `<span class="font-semibold text-gray-900 tabular-nums">${valor}</span>`;
+        const hayFicha = typeof window.abrirFichaSalon === 'function';
+        return `
+        <article class="${UI.panel} px-4 py-3">
+            <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-base font-semibold text-gray-900 break-words min-w-0">${hayFicha
+                    ? `<button type="button" onclick="abrirFichaSalon(${jsArg(n.id)})" class="text-left font-semibold underline underline-offset-2 hover:text-purple-900">${nombreMostrado}</button>`
+                    : nombreMostrado}</h2>
+                ${chip(estadoTexto, estadoTono, true)}
+                ${chipUso(n)}
+                ${n.configurado === true ? '' : badgeWizard(n)}
+                ${chipCumple(n)}
+                ${reservasHoy > 0 ? chip(`+${reservasHoy} hoy`, 'morado') : ''}
+                ${esPendiente ? chip('Marcado', 'morado', true) : ''}
+                ${esEliminado ? chip('Oculto', 'gris') : ''}
+            </div>
+            <p class="mt-1 text-sm text-gray-600 break-words">
+                ${fuerte(n.reservas_mes || 0)} citas este mes${puesto}
+                · ${fuerte(cargando ? '—' : reservasSemana)} en 7 días
+                · Pago: <span class="font-semibold ${dias != null && dias <= 3 ? 'text-red-700' : 'text-gray-900'}">${pagoTexto}</span>
+                ${filtroBusqueda ? ` · ${telefonoMostrado}` : ''}
+            </p>
+            <div class="mt-2 flex flex-wrap items-center gap-2">
+                ${registrarPago}
+                <button type="button" onclick="abrirWhatsAppConPlantilla(${jsArg(n.id)})" class="${BTN_SEC}">WhatsApp</button>
+                ${mas}
+            </div>
+        </article>`;
+    }
 
     return `
         <article class="${UI.panel} p-4">

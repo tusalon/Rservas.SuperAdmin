@@ -74,8 +74,8 @@ const enDias = n => {
     const d = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() + n);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-const salon = (id, estado, fecha, r30, r90, total) => {
-    contexto.actividadPorNegocio[id] = { reservas_30: r30, reservas_90: r90, reservas_total: total };
+const salon = (id, estado, fecha, r30, r90, total, extra = {}) => {
+    contexto.actividadPorNegocio[id] = { reservas_30: r30, reservas_90: r90, reservas_total: total, ...extra };
     return { id, estado_suscripcion: estado, proximo_pago: fecha };
 };
 const casos = [
@@ -90,13 +90,19 @@ const casos = [
     [salon('i', 'trial', enDias(-40), 0, 7, 7), 'dormida'],
     [salon('j', 'activa', enDias(-200), 0, 0, 55), 'se_fue'],
     [salon('k', 'trial', enDias(-200), 0, 0, 0), 'nunca'],
+    // Chabe Nails Cafe (29-12-2026): 0 citas creadas en 30 dias, pero con cita ayer y manana.
+    [salon('l', 'activa', enDias(-68), 0, 0, 246, { ultima_cita: enDias(-1), citas_futuras: 6 }), 'usa_sin_pagar'],
+    [salon('m', 'activa', enDias(10), 0, 0, 80, { citas_futuras: 2 }), 'paga_usa'],          // solo citas agendadas
+    [salon('n', 'activa', enDias(10), 0, 0, 80, { ultima_cita: enDias(-12) }), 'paga_usa'],  // atendio hace 12 dias
+    [salon('o', 'trial', enDias(-90), 0, 0, 30, { ultima_cita: enDias(-50) }), 'dormida'],   // ultima cita hace 50 dias
+    [salon('p', 'trial', enDias(-300), 0, 0, 30, { ultima_cita: enDias(-120) }), 'se_fue'],
 ];
 casos.forEach(([n, esperado]) => assert.equal(grupoUso(n), esperado, `salon ${n.id}`));
 
 const resumen = resumenGruposUso(casos.map(c => c[0]));
-assert.equal(resumen.usa_sin_pagar.salones, 5);
+assert.equal(resumen.usa_sin_pagar.salones, 6);
 assert.equal(resumen.usa_sin_pagar.citas, 198 + 20 + 20 + 62 + 22);
-assert.equal(resumen.paga_usa.salones, 1);
+assert.equal(resumen.paga_usa.salones, 3);
 assert.equal(Object.values(resumen).reduce((t, g) => t + g.salones, 0), casos.length, 'cada salon cae en un solo grupo');
 
 console.log('OK: fecha del siguiente pago, monto sugerido y grupos de uso');

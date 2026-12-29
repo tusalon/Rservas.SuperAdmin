@@ -43,7 +43,7 @@ function situacionRevision(n) {
     const f = fechaPagoDe(n);
     const heredada = Boolean(f) && esFechaHeredada(f);
     const dias = f && !heredada ? diasHastaPago(f) : null;
-    const usa = u.r30 > 0;
+    const usa = u.usa;
     const pagoAnotado = Boolean(n.fecha_ultimo_pago);
 
     if (n.estado_suscripcion === 'suspendida') return 'suspendida';
@@ -92,7 +92,7 @@ function lineasRevision(n) {
         : 'Nunca se anotó un pago']);
 
     lineas.push(['Uso', u.total
-        ? `${u.r30} cita${u.r30 === 1 ? '' : 's'} en 30 d · ${u.total} en total${u.futuras ? ` · ${u.futuras} próxima${u.futuras === 1 ? '' : 's'}` : ''}${u.ultima ? ` · última ${fechaRev(u.ultima)}` : ''}`
+        ? `${u.r30} cita${u.r30 === 1 ? '' : 's'} nueva${u.r30 === 1 ? '' : 's'} en 30 d · ${u.total} en total${u.futuras ? ` · ${u.futuras} próxima${u.futuras === 1 ? '' : 's'}` : ''}${u.ultima ? ` · última ${fechaRev(u.ultima)}` : ''}`
         : 'Nunca recibió una cita']);
 
     const problemas = typeof diagnosticarNegocio === 'function' ? diagnosticarNegocio(n) : [];
@@ -267,7 +267,7 @@ function htmlFichaSalon(n) {
                 <p class="text-sm text-gray-700"><span class="font-medium">Qué revisar:</span> ${escapeHtml(s.que)}</p>
                 <dl class="mt-2 space-y-0.5 text-sm">${filas}</dl>
             </div>
-            <div class="px-4 pb-4">${tarjetaNegocio(n, 0)}</div>
+            <div class="px-4 pb-4">${tarjetaNegocio(n, 0, true)}</div>
         </div>`;
 }
 
