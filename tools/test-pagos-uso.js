@@ -18,6 +18,7 @@ const contexto = {
     FECHA_CORTE_COBRO: '2026-07-19',
     PRECIO_MENSUAL: 1000,
     actividadPorNegocio: {},
+    actividadReservasCargada: true,
     auditoria: {},
     window: {},
 };
@@ -30,7 +31,7 @@ vm.runInContext(trozo('// ==================== FECHA DEL SIGUIENTE PAGO', '// ==
 vm.runInContext(trozo('function avisoEstadoPago', '// ==================== FIN AVISO DE ESTADO'), contexto);
 vm.runInContext(trozo('function resumenUsoSalon', 'window.resumenUsoSalon'), contexto);
 vm.runInContext(trozo('// ==================== USO DE LA APP', '// ==================== FIN USO DE LA APP')
-    + '\nthis.grupoUso = grupoUso; this.resumenGruposUso = resumenGruposUso;', contexto);
+    + '\nthis.grupoUso = grupoUso; this.resumenGruposUso = resumenGruposUso; this.claseLimpieza = claseLimpieza;', contexto);
 
 const { fechaSiguientePago, montoSugeridoPago, grupoUso, resumenGruposUso } = contexto;
 const hoy = new Date(2026, 11, 29); // 29 dic 2026
@@ -106,3 +107,24 @@ assert.equal(resumen.paga_usa.salones, 3);
 assert.equal(Object.values(resumen).reduce((t, g) => t + g.salones, 0), casos.length, 'cada salon cae en un solo grupo');
 
 console.log('OK: fecha del siguiente pago, monto sugerido y grupos de uso');
+
+// --- limpieza: a quien se puede borrar ---
+{
+    const { claseLimpieza } = contexto;
+    const viejo = (id, estado, fecha, total, extra = {}, dias = 100) => ({ ...salon(id, estado, fecha, 0, 0, total, extra), dias_activo: dias });
+    assert.equal(claseLimpieza(viejo('z1', 'trial', enDias(-80), 0)), 'limpiar_nunca');
+    assert.equal(claseLimpieza(viejo('z2', 'trial', enDias(-10), 0, {}, 25)), '', 'menos de 30 dias de alta: no se toca');
+    assert.equal(claseLimpieza(viejo('z3', 'activa', enDias(12), 0)), '', 'plan al dia: no se toca');
+    assert.equal(claseLimpieza(viejo('z4', 'trial', enDias(5), 0)), '', 'prueba vigente: no se toca');
+    assert.equal(claseLimpieza({ ...viejo('z5', 'activa', enDias(-90), 0), monto_ultimo_pago: 1000 }), '', 'pago alguna vez: no va a borrar ya');
+    assert.equal(claseLimpieza(viejo('z6', 'trial', enDias(-80), 0, { citas_futuras: 1 })), '', 'con cita agendada: no se toca');
+    assert.equal(claseLimpieza(viejo('z7', 'trial', enDias(-80), 40, { ultima_cita: enDias(-45) })), 'limpiar_30');
+    assert.equal(claseLimpieza(viejo('z8', 'trial', enDias(-80), 40, { ultima_cita: enDias(-61) })), 'limpiar_60');
+    assert.equal(claseLimpieza(viejo('z9', 'trial', enDias(-80), 40, { ultima_cita: enDias(-12) })), '', 'cita hace 12 dias: no se toca');
+    assert.equal(claseLimpieza({ ...viejo('z10', 'trial', enDias(-80), 0), dias_activo: undefined }), '', 'sin antiguedad conocida: no se toca');
+    const guardada = contexto.actividadPorNegocio;
+    contexto.actividadPorNegocio = {};
+    assert.equal(claseLimpieza({ id: 'z1', estado_suscripcion: 'trial', proximo_pago: enDias(-80), dias_activo: 100 }), '', 'sin actividad cargada nadie es borrable');
+    contexto.actividadPorNegocio = guardada;
+}
+console.log('OK: limpieza de salones sin citas');

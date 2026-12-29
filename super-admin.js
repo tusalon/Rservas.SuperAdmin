@@ -1587,7 +1587,7 @@ function negociosFiltrados() {
         resultados = window.aplicarFiltroComercial(resultados);
     }
     if (filtroUso && filtroActual !== 'archivados') {
-        resultados = resultados.filter(n => grupoUso(n) === filtroUso);
+        resultados = resultados.filter(n => (GRUPO_LIMPIEZA_POR_CLAVE[filtroUso] ? claseLimpieza(n) : grupoUso(n)) === filtroUso);
     }
     return resultados;
 }
@@ -1912,6 +1912,43 @@ function resumenGruposUso(negocios) {
     });
     return cuenta;
 }
+
+// ---- Limpieza: salones sin citas que se pueden borrar ----
+// Pedido de Raudael (29-12-2026): los que llevan mas de 30 dias dados de alta y
+// nunca tuvieron una cita se borran ya; los que tuvieron citas pero llevan 30 a
+// 60 dias, o mas de 60, sin ninguna quedan apartados para borrarlos despues.
+// Nunca entra aqui un salon con el plan al dia, en prueba vigente o con citas
+// agendadas, ni ninguno mientras no haya llegado la actividad real de la base.
+const GRUPOS_LIMPIEZA = [
+    ['limpiar_nunca', 'Nunca tuvo una cita', 'rojo', 'Más de 30 días de alta, ninguna cita y ningún pago. Para borrar ya.'],
+    ['limpiar_30', '30 a 60 días sin citas', 'ambar', 'Tuvo citas, pero lleva entre 30 y 60 días sin ninguna. Apartado para borrar después.'],
+    ['limpiar_60', 'Más de 60 días sin citas', 'gris', 'Tuvo citas, pero lleva más de 60 días sin ninguna. Apartado para borrar después.'],
+];
+const GRUPO_LIMPIEZA_POR_CLAVE = Object.fromEntries(GRUPOS_LIMPIEZA.map(g => [g[0], g]));
+
+function claseLimpieza(n) {
+    if (!n || n.es_tienda_externa === true || n.archivado === true) return '';
+    // Sin la actividad de la base todos los salones parecerian vacios.
+    if (!actividadReservasCargada || Object.keys(actividadPorNegocio).length === 0) return '';
+    const alta = Number(n.dias_activo);
+    if (!Number.isFinite(alta) || alta <= 30) return '';
+    const fecha = fechaPagoDe(n);
+    const dias = fecha ? diasHastaPago(fecha) : null;
+    const vigente = dias != null && dias > 0;
+    if (vigente && (n.estado_suscripcion === 'activa' || n.estado_suscripcion === 'trial')) return '';
+    const uso = resumenUsoSalon(n);
+    if (uso.futuras > 0 || uso.r30 > 0) return '';
+    if (uso.total === 0) return Number(n.monto_ultimo_pago) > 0 ? '' : 'limpiar_nunca';
+    const sinCitas = uso.ultima ? -diasHastaPago(uso.ultima) : alta;
+    if (sinCitas > 60) return 'limpiar_60';
+    return sinCitas > 30 ? 'limpiar_30' : '';
+}
+
+function resumenLimpieza(negocios) {
+    const cuenta = Object.fromEntries(GRUPOS_LIMPIEZA.map(g => [g[0], 0]));
+    (negocios || []).forEach(n => { const c = claseLimpieza(n); if (c) cuenta[c]++; });
+    return cuenta;
+}
 // ==================== FIN USO DE LA APP ====================
 
 
@@ -1927,6 +1964,68 @@ window.filtrarPorUso = function(clave) {
     actualizarBotonesFiltro();
     if (filtroUso) document.getElementById('lista-negocios')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
+
+function renderLimpieza(negocios) {
+    const listo = actividadReservasCargada && Object.keys(actividadPorNegocio).length > 0;
+    const cuenta = listo ? resumenLimpieza(negocios) : null;
+    const casilla = ([clave, texto, tono]) => `
+        <button type="button" onclick="filtrarPorUso('${clave}')" aria-pressed="${filtroUso === clave}"
+            class="${filtroUso === clave ? 'bg-purple-50' : 'bg-white'} px-3 py-2.5 text-left hover:bg-gray-50 focus-visible:outline-offset-[-2px]">
+            <span class="flex items-center gap-1.5 text-xs text-gray-600">${punto(tono)}${texto}</span>
+            <span class="block mt-0.5 text-lg font-semibold text-gray-900 tabular-nums">${listo ? cuenta[clave] : '—'}</span>
+            <span class="block text-xs text-gray-600">${clave === 'limpiar_nunca' ? 'Borrar ya' : 'Borrar después'}</span>
+        </button>`;
+    return `
+        <section class="mb-4" aria-labelledby="titulo-limpieza">
+            <h2 id="titulo-limpieza" class="mb-1 text-base font-semibold text-gray-900">Limpieza <span class="font-normal text-sm text-gray-600">· salones sin citas, sin plan al día ni citas agendadas</span></h2>
+            <div class="grid grid-cols-3 gap-px overflow-hidden rounded-lg border border-gray-200 bg-gray-200">
+                ${GRUPOS_LIMPIEZA.map(casilla).join('')}
+            </div>
+        </section>`;
+}
+
+// Borra de una vez los salones de "Nunca tuvo una cita" que estan a la vista.
+// Antes de cada uno vuelve a contar sus citas en la base: si tiene alguna, o la
+// cuenta falla, ese salon no se toca.
+let limpiezaEnCurso = false;
+async function borrarSalonesSinCitas() {
+    if (limpiezaEnCurso || filtroUso !== 'limpiar_nunca') return;
+    const lista = negociosFiltrados().filter(n => claseLimpieza(n) === 'limpiar_nunca');
+    if (!lista.length) { alert('No hay salones en este grupo.'); return; }
+    const muestra = lista.slice(0, 8).map(n => `· ${n.nombre || '(sin nombre)'}`).join('\n');
+    if (!confirm(`BORRAR DEFINITIVAMENTE ${lista.length} salones que nunca tuvieron una cita?\n\n${muestra}${lista.length > 8 ? `\n… y ${lista.length - 8} más (están todos en la lista de abajo)` : ''}\n\nSe borra cada salón con su configuración, servicios, profesionales y suscripción.\nEsta acción no se puede deshacer.`)) return;
+    const clave = `BORRAR ${lista.length}`;
+    if (prompt(`Para confirmar, escribe: ${clave}`) !== clave) { alert('Borrado cancelado. No se borró nada.'); return; }
+
+    limpiezaEnCurso = true;
+    const progreso = texto => { const el = document.getElementById('limpieza-progreso'); if (el) el.textContent = texto; };
+    const borrados = [], saltados = [], fallos = [];
+    try {
+        for (const [i, n] of lista.entries()) {
+            progreso(`Borrando ${i + 1} de ${lista.length}…`);
+            const { count, error: errorConteo } = await window.supabase
+                .from('reservas').select('id', { count: 'exact', head: true }).eq('negocio_id', n.id);
+            if (errorConteo || count == null || count > 0) { saltados.push(n.nombre || n.id); continue; }
+            const { error } = await window.supabase.rpc('reiniciar_negocio', { p_negocio_id: n.id, p_borrar_negocio: true });
+            if (error) {
+                fallos.push(`${n.nombre || n.id}: ${error.message}`);
+                // Si falta la funcion o no hay permiso, fallaran todos: no seguir.
+                if (error.code === 'PGRST202' || fallos.length >= 3) break;
+                continue;
+            }
+            borrados.push(n.id);
+            limpiarEstadoLocalNegocio(n.id);
+        }
+    } finally {
+        limpiezaEnCurso = false;
+        negociosData = negociosData.filter(n => !borrados.includes(n.id));
+        repintarPanel();
+    }
+    alert(`Borrados: ${borrados.length} de ${lista.length}.`
+        + (saltados.length ? `\n\nNo se tocaron ${saltados.length} porque tienen citas en la base o no se pudo comprobar:\n${saltados.slice(0, 10).join('\n')}` : '')
+        + (fallos.length ? `\n\nFallaron ${fallos.length} y se detuvo el borrado:\n${fallos.slice(0, 3).join('\n')}` : ''));
+}
+window.borrarSalonesSinCitas = borrarSalonesSinCitas;
 
 function chipUso(n) {
     if (!actividadReservasCargada || n.es_tienda_externa === true) return '';
@@ -3071,6 +3170,7 @@ function renderHeader() {
             </div>
 
             ${renderUsoApp(visibles)}
+            ${renderLimpieza(visibles)}
 
             ${renderBandejaHoy()}
 
@@ -3125,9 +3225,14 @@ function renderHeader() {
                     ${filtro('archivados', 'Archivados')}
                 </div>
                 ${filtroUso ? `
-                    <p class="mt-2 text-sm text-purple-800">Mostrando: ${GRUPO_USO_POR_CLAVE[filtroUso][1]}. ${escapeHtml(GRUPO_USO_POR_CLAVE[filtroUso][3])}
+                    <p class="mt-2 text-sm text-purple-800">Mostrando: ${(GRUPO_USO_POR_CLAVE[filtroUso] || GRUPO_LIMPIEZA_POR_CLAVE[filtroUso])[1]}. ${escapeHtml((GRUPO_USO_POR_CLAVE[filtroUso] || GRUPO_LIMPIEZA_POR_CLAVE[filtroUso])[3])}
                         <button type="button" onclick="filtrarPorUso('')" class="underline underline-offset-2 font-medium">Ver todos</button>
-                    </p>` : ''}
+                    </p>
+                    ${filtroUso === 'limpiar_nunca' ? `
+                    <div class="mt-2 flex flex-wrap items-center gap-2">
+                        <button type="button" onclick="borrarSalonesSinCitas()" class="${BTN_PELIGRO}">Borrar los ${negociosFiltrados().filter(n => claseLimpieza(n) === 'limpiar_nunca').length} de esta lista</button>
+                        <span id="limpieza-progreso" class="text-sm text-gray-700" role="status"></span>
+                    </div>` : ''}` : ''}
                 ${filtroComercialActivo ? `
                     <p class="mt-2 text-sm text-purple-800">Mostrando un grupo del embudo comercial.
                         <button type="button" onclick="limpiarFiltroComercial()" class="underline underline-offset-2 font-medium">Ver todos</button>
@@ -3289,7 +3394,8 @@ function tarjetaNegocio(n, posicion, completa = false) {
 
             <div class="mt-3 flex flex-wrap items-center gap-2">
                 ${registrarPago}
-                <button type="button" onclick="abrirWhatsAppConPlantilla(${jsArg(n.id)})" class="${BTN_SEC}">WhatsApp</button>
+                ${window.abrirChatRevision ? `<button type="button" onclick="abrirChatRevision(${jsArg(n.id)})" class="${BTN_SEC}">Abrir chat</button>` : ''}
+                <button type="button" onclick="abrirWhatsAppConPlantilla(${jsArg(n.id)})" class="${BTN_SEC}">WhatsApp con mensaje</button>
                 ${mas}
                 ${ultimoContacto ? `<span class="text-xs text-gray-600">${escapeHtml(ultimoContacto)}</span>` : ''}
             </div>
