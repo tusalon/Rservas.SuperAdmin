@@ -530,6 +530,8 @@ function repintarPanel() {
     actualizarListaNegocios();
     actualizarBotonesFiltro();
     actualizarBotonOrden();
+    // Si hay una ficha abierta, que muestre el dato recien cambiado.
+    window.refrescarFichaSalon?.();
 }
 
 async function refrescarNegocio(id, cambiosLocales = {}) {
@@ -1751,6 +1753,15 @@ function enlaceWhatsApp(n, texto = 'WhatsApp', plantilla = '') {
     return `<button type="button" onclick="abrirWhatsAppConPlantilla(${jsArg(n.id)}, ${jsArg(plantilla)})" class="${BTN_SEC}">${texto}</button>`;
 }
 
+// El nombre de un salon, tocable: abre su ficha con todo el detalle
+// (revision-negocios.js). En cualquier fila de Hoy, Cobros, ayuda o Revision.
+function nombreSalonTocable(n, clases = 'font-medium text-gray-900') {
+    const nombre = escapeHtml(n?.nombre || '(sin nombre)');
+    if (!n?.id || typeof window.abrirFichaSalon !== 'function') return `<span class="${clases} truncate">${nombre}</span>`;
+    return `<button type="button" onclick="abrirFichaSalon(${jsArg(n.id)})" class="${clases} min-w-0 truncate text-left underline underline-offset-2 hover:text-purple-900">${nombre}</button>`;
+}
+window.nombreSalonTocable = nombreSalonTocable;
+
 function botonRegistrarPago(n, clases = BTN_PRI) {
     return `<button type="button" onclick="window.abrirModalPagadoHasta(${jsArg(n.id)}, ${jsArg(n.nombre)}, ${jsArg(fechaPagoDe(n))})" class="${clases}">Registrar pago</button>`;
 }
@@ -2181,7 +2192,7 @@ function _filaCobro(item, tipo) {
     return `
         <li class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 py-2.5">
             <div class="min-w-0 flex-1">
-                <div class="font-medium text-gray-900 truncate">${escapeHtml(n.nombre || '(sin nombre)')}</div>
+                <div class="flex min-w-0">${nombreSalonTocable(n)}</div>
                 <div class="text-sm ${tipo === 'bloqueado' ? 'text-red-700' : 'text-amber-800'}">${etiqueta} · ${_fechaCorta(item.fecha)}</div>
             </div>
             <div class="flex flex-wrap gap-2 sm:shrink-0">
@@ -2263,7 +2274,7 @@ function renderSeccionSalud() {
         <li class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 py-2.5">
             <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 min-w-0">
-                    <span class="font-medium text-gray-900 truncate">${escapeHtml(n.nombre || '(sin nombre)')}</span>
+                    ${nombreSalonTocable(n)}
                     ${n.estado_suscripcion === 'activa' ? chip('Paga', 'verde') : chip(`${dias} d`, 'gris')}
                 </div>
                 <div class="text-sm text-red-700">${problemas.map(escapeHtml).join(' · ')}</div>
@@ -2914,7 +2925,9 @@ function filaBandeja(fila) {
             <div class="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
                 <div class="min-w-0 flex-1">
                     <p class="text-xs font-semibold ${area.texto}">${fila.tipo}</p>
-                    <p class="font-medium text-gray-900 truncate">${escapeHtml(fila.titulo || '(sin nombre)')}</p>
+                    <p class="flex min-w-0">${fila.negocioId
+                        ? nombreSalonTocable({ id: fila.negocioId, nombre: fila.titulo })
+                        : `<span class="font-medium text-gray-900 truncate">${escapeHtml(fila.titulo || '(sin nombre)')}</span>`}</p>
                     <p class="mt-0.5 text-sm ${fila.urgente ? 'text-red-700' : 'text-gray-600'} break-words">${escapeHtml(fila.detalle)}</p>
                 </div>
                 <div class="flex flex-wrap gap-2 sm:shrink-0">${fila.acciones.filter(Boolean).join('')}</div>
@@ -3223,7 +3236,7 @@ function tarjetaNegocio(n, posicion) {
             </p>
 
             <dl class="mt-3 grid grid-cols-3 sm:grid-cols-6 gap-x-4 gap-y-2">
-                ${dato('Citas este mes', `${n.reservas_mes || 0}${ordenActual === 'reservas' && Number(n.reservas_mes) > 0 ? ` <span class="font-normal text-gray-600">#${posicion}</span>` : ''}`)}
+                ${dato('Citas este mes', `${n.reservas_mes || 0}${posicion && ordenActual === 'reservas' && Number(n.reservas_mes) > 0 ? ` <span class="font-normal text-gray-600">#${posicion}</span>` : ''}`)}
                 ${dato('Últimos 7 días', cargando ? '—' : reservasSemana)}
                 ${dato('Usa Finanzas', finanzasTexto)}
                 ${dato('Profesionales', n.profesionales_activas || 0)}

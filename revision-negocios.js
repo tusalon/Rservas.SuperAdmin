@@ -120,7 +120,7 @@ function tarjetaRevision(n, sit) {
     return `
         <li class="py-3">
             <div class="flex flex-wrap items-center gap-2">
-                <span class="font-semibold text-gray-900 break-words">${escapeHtml(n.nombre || '(sin nombre)')}</span>
+                ${nombreSalonTocable(n, 'font-semibold text-gray-900')}
                 ${chip(escapeHtml(s.t), s.tono, true)}
             </div>
             <p class="text-sm text-gray-600 mt-0.5">${escapeHtml(n.telefono || 'sin teléfono')}${n.email ? ` · ${escapeHtml(n.email)}` : ''}</p>
@@ -243,3 +243,57 @@ window.copiarListaRevision = copiarListaRevision;
 window.botonRevision = botonRevision;
 window.renderRevision = renderRevision;
 window.situacionRevision = situacionRevision;
+
+// ==================== FICHA DEL SALÓN ====================
+// Todo lo de un salon en una sola ventana: su situacion, que revisar, las lineas de plan,
+// pago, uso y configuracion, y la misma tarjeta de la lista con todas sus acciones. Se abre
+// tocando el nombre del salon en Hoy, Cobros, "necesitan ayuda" o Revision.
+let fichaSalonId = null;
+
+function htmlFichaSalon(n) {
+    const s = SIT_POR_CLAVE[situacionRevision(n)];
+    const filas = lineasRevision(n).map(([k, v]) => `
+        <div class="flex gap-2"><dt class="w-16 shrink-0 text-gray-500">${k}</dt><dd class="min-w-0 break-words text-gray-800">${escapeHtml(v)}</dd></div>`).join('');
+    return `
+        <div class="bg-gray-50 rounded-lg shadow-xl w-full max-w-3xl max-h-[calc(100dvh-2rem)] overflow-y-auto">
+            <div class="flex items-start justify-between gap-3 px-4 pt-4">
+                <div class="min-w-0">
+                    <h3 class="text-lg font-semibold text-gray-900">Ficha del salón</h3>
+                    <div class="mt-1 flex flex-wrap items-center gap-2">${chip(escapeHtml(s.t), s.tono, true)}</div>
+                </div>
+                <button type="button" aria-label="Cerrar" onclick="document.getElementById('modal-ficha-salon')?.remove()" class="-mr-2 -mt-1 inline-flex items-center justify-center w-11 h-11 md:w-9 md:h-9 rounded-md text-gray-600 hover:bg-gray-100 text-2xl leading-none">&times;</button>
+            </div>
+            <div class="px-4 pt-2 pb-3">
+                <p class="text-sm text-gray-700"><span class="font-medium">Qué revisar:</span> ${escapeHtml(s.que)}</p>
+                <dl class="mt-2 space-y-0.5 text-sm">${filas}</dl>
+            </div>
+            <div class="px-4 pb-4">${tarjetaNegocio(n, 0)}</div>
+        </div>`;
+}
+
+function abrirFichaSalon(id) {
+    const n = negociosData.find(x => String(x.id) === String(id));
+    if (!n) return;
+    document.getElementById('modal-ficha-salon')?.remove();
+    fichaSalonId = n.id;
+    const modal = document.createElement('div');
+    modal.id = 'modal-ficha-salon';
+    modal.className = 'fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4';
+    modal.innerHTML = htmlFichaSalon(n);
+    document.body.appendChild(modal);
+    prepararModal(modal, `Ficha de ${n.nombre || 'salón'}`);
+}
+
+// Tras registrar un pago, activar, etc.: la ficha abierta se vuelve a pintar con el dato nuevo.
+function refrescarFichaSalon() {
+    const modal = document.getElementById('modal-ficha-salon');
+    if (!modal) return;
+    const n = negociosData.find(x => String(x.id) === String(fichaSalonId));
+    if (!n) { modal.remove(); return; }
+    const scroll = modal.firstElementChild?.scrollTop || 0;
+    modal.innerHTML = htmlFichaSalon(n);
+    if (modal.firstElementChild) modal.firstElementChild.scrollTop = scroll;
+}
+
+window.abrirFichaSalon = abrirFichaSalon;
+window.refrescarFichaSalon = refrescarFichaSalon;
