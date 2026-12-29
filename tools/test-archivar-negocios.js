@@ -33,6 +33,7 @@ function listar(filtro) {
     const contexto = {
         negociosData: negocios,
         filtroActual: filtro,
+        filtroUso: '',
         filtroBusqueda: '',
         pendientesLocal: ['2'],
         eliminadosLocal: ['1'],

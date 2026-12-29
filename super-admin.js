@@ -20,6 +20,7 @@ const NEGOCIOS_RECTIFICADOS = {
 };
 
 let filtroActual = "todos";
+let filtroUso = ""; // grupo de "Quién usa la app" elegido ('' = ninguno)
 let filtroBusqueda = "";
 let textoBuscador = ""; // lo escrito tal cual, para volver a ponerlo en el buscador
 let negociosData = [];
@@ -997,12 +998,82 @@ window.prepararModal = prepararModal;
 // vuelve al precio completo.
 window.alternarDescuentoCumple = function(aplicar) {
     const monto = document.getElementById('pagado-hasta-monto');
-    if (monto) monto.value = aplicar ? montoConDescuentoCumple() : PRECIO_MENSUAL;
+    if (monto) monto.value = aplicar ? montoConDescuentoCumple() : montoSugeridoPago(pagoEnCurso?.negocio);
+};
+
+// ==================== FECHA DEL SIGUIENTE PAGO ====================
+// Antes el formulario abria con la fecha de vencimiento que el salon YA tenia:
+// si se guardaba sin cambiarla, el pago quedaba anotado y la fecha no avanzaba
+// (el salon seguia bloqueado habiendo pagado). Ahora propone el mes siguiente.
+function _isoFecha(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// 31 de enero + 1 mes = 28 (o 29) de febrero, no 3 de marzo.
+function sumarMeses(fecha, meses) {
+    const d = new Date(fecha.getFullYear(), fecha.getMonth() + meses, 1);
+    const ultimoDia = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    d.setDate(Math.min(fecha.getDate(), ultimoDia));
+    return d;
+}
+
+// Desde donde se cuenta el plazo: su vencimiento si aun no paso (no pierde los
+// dias que le quedan); si ya vencio, no tiene fecha o es una fecha heredada,
+// desde hoy.
+function baseSiguientePago(fechaActual, hoy = new Date()) {
+    const hoy0 = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+    if (!fechaActual || esFechaHeredada(fechaActual)) return hoy0;
+    const vence = _medianocheCobro(fechaActual);
+    return vence >= hoy0 ? vence : hoy0;
+}
+
+function fechaSiguientePago(fechaActual, meses = 1, hoy = new Date()) {
+    return _isoFecha(sumarMeses(baseSiguientePago(fechaActual, hoy), meses));
+}
+
+// Lo que se sugiere cobrar: lo que ese salon pago la ultima vez por un mes (asi
+// quien paga 1000 sigue en 1000 y quien paga 1500 en 1500). Un ultimo pago
+// rebajado (cumpleanos) o de varios meses no sirve de referencia: se usa el
+// precio normal. Sin descuento por plazo: aun no esta definido.
+function montoSugeridoPago(n, meses = 1) {
+    const ultimo = Number(n?.monto_ultimo_pago);
+    const mensual = ultimo >= PRECIO_MENSUAL && ultimo < PRECIO_MENSUAL * 2 ? ultimo : PRECIO_MENSUAL;
+    return mensual * meses;
+}
+
+function textoPlazoPago(fechaActual, fechaNueva) {
+    const antes = !fechaActual ? 'No tenía fecha de pago.'
+        : esFechaHeredada(fechaActual) ? 'Tenía una fecha vieja que el sistema ignora.'
+        : diasHastaPago(fechaActual) > 0 ? `Hoy tiene pagado hasta el ${_fechaCorta(fechaActual)}.`
+        : `Venció el ${_fechaCorta(fechaActual)}.`;
+    return `${antes} Con este pago queda pagado hasta el ${_fechaCorta(fechaNueva)}.`;
+}
+// ==================== FIN FECHA DEL SIGUIENTE PAGO ====================
+
+// El pago que se esta anotando, para los botones de plazo y la comprobacion al guardar.
+let pagoEnCurso = null;
+
+window.elegirPlazoPago = function(meses) {
+    if (!pagoEnCurso) return;
+    const fecha = document.getElementById('pagado-hasta-fecha');
+    const monto = document.getElementById('pagado-hasta-monto');
+    const cumple = document.getElementById('pagado-hasta-cumple');
+    if (fecha) fecha.value = fechaSiguientePago(pagoEnCurso.fechaActual, meses);
+    if (cumple && meses !== 1) cumple.checked = false;
+    if (monto) monto.value = cumple?.checked ? montoConDescuentoCumple() : montoSugeridoPago(pagoEnCurso.negocio, meses);
+    window.actualizarResumenPago();
+};
+
+window.actualizarResumenPago = function() {
+    const resumen = document.getElementById('pagado-hasta-resumen');
+    const fecha = document.getElementById('pagado-hasta-fecha')?.value;
+    if (resumen && pagoEnCurso && fecha) resumen.textContent = textoPlazoPago(pagoEnCurso.fechaActual, fecha);
 };
 
 function abrirModalPagadoHasta(id, nombreNegocio, fechaActual = '') {
-    const fechaBase = String(fechaActual || calcularFechaMasDias(DIAS_POR_DEFECTO)).slice(0, 10);
+    const fechaBase = fechaSiguientePago(fechaActual, 1);
     const negocioPago = negociosData.find(n => String(n.id) === String(id));
+    pagoEnCurso = { id, fechaActual: fechaActual || '', negocio: negocioPago };
     const hayDescuentoCumple = Boolean(negocioPago) && descuentoCumplePendiente(negocioPago);
     const cumplePago = hayDescuentoCumple ? cumpleDuena(negocioPago) : null;
     const modalExistente = document.getElementById('modal-pagado-hasta');
@@ -1020,16 +1091,22 @@ function abrirModalPagadoHasta(id, nombreNegocio, fechaActual = '') {
                 </div>
                 <button type="button" onclick="document.getElementById('modal-pagado-hasta')?.remove()" aria-label="Cerrar" class="-mr-2 -mt-1 inline-flex items-center justify-center w-11 h-11 md:w-9 md:h-9 rounded-md text-gray-600 hover:bg-gray-100 text-2xl leading-none">&times;</button>
             </div>
-            <label class="block text-sm font-medium text-gray-700 mb-1">Fecha de vencimiento</label>
-            <input id="pagado-hasta-fecha" type="date" value="${fechaBase}" class="w-full border rounded-lg px-3 py-2 text-base focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none">
+            <p class="block text-sm font-medium text-gray-700 mb-1">¿Cuánto tiempo pagó?</p>
+            <div class="flex flex-wrap gap-2 mb-4">
+                <button type="button" onclick="elegirPlazoPago(1)" class="${BTN_SEC}">1 mes</button>
+                <button type="button" onclick="elegirPlazoPago(3)" class="${BTN_SEC}">3 meses</button>
+                <button type="button" onclick="elegirPlazoPago(12)" class="${BTN_SEC}">1 año</button>
+            </div>
+            <label for="pagado-hasta-fecha" class="block text-sm font-medium text-gray-700 mb-1">Pagado hasta</label>
+            <input id="pagado-hasta-fecha" type="date" value="${fechaBase}" oninput="actualizarResumenPago()" class="w-full border rounded-lg px-3 py-2 text-base focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none">
             <label class="block text-sm font-medium text-gray-700 mt-4 mb-1">Monto pagado CUP</label>
-            <input id="pagado-hasta-monto" type="number" min="1" step="1" value="${hayDescuentoCumple ? montoConDescuentoCumple() : PRECIO_MENSUAL}" class="w-full border rounded-lg px-3 py-2 text-base focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none">
+            <input id="pagado-hasta-monto" type="number" min="1" step="1" value="${hayDescuentoCumple ? montoConDescuentoCumple() : montoSugeridoPago(negocioPago)}" class="w-full border rounded-lg px-3 py-2 text-base focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none">
             ${hayDescuentoCumple ? `
             <label class="mt-3 flex items-start gap-3 rounded-md border border-purple-200 bg-purple-50 p-3 text-sm text-purple-900 cursor-pointer">
                 <input id="pagado-hasta-cumple" type="checkbox" checked onchange="alternarDescuentoCumple(this.checked)" class="mt-0.5 h-5 w-5 shrink-0">
                 <span><strong>Descuento de cumpleaños (${DESCUENTO_CUMPLE_ADMIN} %)</strong><br>Cumple el ${cumplePago.dia} de ${MESES_CUMPLE[cumplePago.mes - 1]}. Deja el monto en ${montoConDescuentoCumple()} y anota que ya se aplicó este año.</span>
             </label>` : ''}
-            <p class="text-xs text-gray-500 mt-2">Ejemplo: si eliges el 25 de septiembre, el salón queda pagado hasta ese día.</p>
+            <p id="pagado-hasta-resumen" class="text-sm text-gray-700 mt-3">${escapeHtml(textoPlazoPago(fechaActual, fechaBase))}</p>
             <div class="flex gap-2 mt-5">
                 <button type="button" onclick="document.getElementById('modal-pagado-hasta')?.remove()" class="flex-1 px-4 py-2 rounded-lg bg-gray-100 text-gray-700 font-medium hover:bg-gray-200">Cancelar</button>
                 <button type="button" onclick="window.guardarPagadoHasta(${jsArg(id)})" class="flex-1 px-4 py-2 rounded-lg bg-purple-700 text-white font-medium hover:bg-purple-800">Guardar</button>
@@ -1051,6 +1128,13 @@ async function guardarPagadoHasta(id) {
     }
     if (Number.isNaN(monto) || monto <= 0) {
         alert('Escribe un monto válido.');
+        return;
+    }
+    // Un pago que no adelanta la fecha deja al salon bloqueado habiendo pagado.
+    const vencimientoAntes = String(pagoEnCurso?.id) === String(id) ? pagoEnCurso.fechaActual : '';
+    const noAvanza = fecha <= _isoFecha(new Date())
+        || (vencimientoAntes && !esFechaHeredada(vencimientoAntes) && fecha <= String(vencimientoAntes).slice(0, 10));
+    if (noAvanza && !confirm(`Ojo: con el ${_fechaCorta(fecha)} la fecha de pago no avanza y el salón quedaría bloqueado.\n\n¿Guardar así de todos modos?`)) {
         return;
     }
 
@@ -1455,6 +1539,8 @@ window.verFiltro = verFiltro;
 
 function filtrarPorEstado(estado) {
     window.limpiarFiltroComercial?.(false);
+    // Un filtro de estado sustituye al de uso: asi los numeros de los botones cuadran.
+    if (filtroUso) { filtroUso = ''; filtroActual = estado; renderHeader(); }
     filtroActual = estado;
     limiteLista = PAGINA_LISTA;
     actualizarListaNegocios();
@@ -1498,6 +1584,9 @@ function negociosFiltrados() {
     }
     if (window.aplicarFiltroComercial) {
         resultados = window.aplicarFiltroComercial(resultados);
+    }
+    if (filtroUso && filtroActual !== 'archivados') {
+        resultados = resultados.filter(n => grupoUso(n) === filtroUso);
     }
     return resultados;
 }
@@ -1761,6 +1850,94 @@ function resumenUsoSalon(n) {
     };
 }
 window.resumenUsoSalon = resumenUsoSalon;
+
+// ==================== USO DE LA APP ====================
+// Un grupo por salon, cruzando si paga con si recibe citas. Mismo criterio que
+// la consulta de lealtad hecha en la base el 25-12-2026: "usa" = alguna cita
+// sacada en los ultimos 30 dias; "al dia" = plan activo con fecha sin vencer.
+const GRUPOS_USO = [
+    ['paga_usa', 'Paga y usa', 'verde', 'Plan al día y con citas en los últimos 30 días.'],
+    ['paga_no_usa', 'Paga y no usa', 'ambar', 'Plan al día pero sin citas en 30 días: puede darse de baja.'],
+    ['prueba', 'En prueba vigente', 'ambar', 'La prueba aún no terminó.'],
+    ['usa_sin_pagar', 'Usa sin pagar', 'rojo', 'Recibe citas sin plan al día: pago sin anotar, fecha vieja o uso gratis.'],
+    ['dormida', 'Dormida', 'gris', 'Sin citas en 30 días, pero tuvo en los últimos 90.'],
+    ['se_fue', 'Se fue', 'gris', 'Tuvo citas alguna vez; ninguna en 90 días.'],
+    ['nunca', 'Nunca usó', 'gris', 'Nunca recibió una cita.'],
+];
+const GRUPO_USO_POR_CLAVE = Object.fromEntries(GRUPOS_USO.map(g => [g[0], g]));
+
+function grupoUso(n) {
+    const uso = resumenUsoSalon(n);
+    const auditoria = window.obtenerAuditoriaComercial?.(n.id);
+    const fila = actividadPorNegocio[n.id] || {};
+    const r90 = Number(auditoria?.reservations90 ?? fila.reservas_90 ?? 0);
+    const fecha = fechaPagoDe(n);
+    const dias = fecha && !esFechaHeredada(fecha) ? diasHastaPago(fecha) : null;
+    // Igual que Cobros: el dia del vencimiento ya cuenta como vencido.
+    const vigente = dias != null && dias > 0;
+    if (n.estado_suscripcion === 'activa' && vigente) return uso.r30 > 0 ? 'paga_usa' : 'paga_no_usa';
+    if (n.estado_suscripcion === 'trial' && vigente) return 'prueba';
+    if (uso.r30 > 0) return 'usa_sin_pagar';
+    if (r90 > 0) return 'dormida';
+    return uso.total > 0 ? 'se_fue' : 'nunca';
+}
+
+// Cuantos salones y cuantas citas (30 dias) hay en cada grupo.
+function resumenGruposUso(negocios) {
+    const cuenta = Object.fromEntries(GRUPOS_USO.map(g => [g[0], { salones: 0, citas: 0 }]));
+    (negocios || []).forEach(n => {
+        const grupo = cuenta[grupoUso(n)];
+        grupo.salones++;
+        grupo.citas += resumenUsoSalon(n).r30;
+    });
+    return cuenta;
+}
+// ==================== FIN USO DE LA APP ====================
+
+
+window.filtrarPorUso = function(clave) {
+    filtroUso = filtroUso === clave ? '' : clave;
+    if (filtroUso) {
+        window.limpiarFiltroComercial?.(false);
+        filtroActual = 'todos';
+    }
+    limiteLista = PAGINA_LISTA;
+    renderHeader();
+    actualizarListaNegocios();
+    actualizarBotonesFiltro();
+    if (filtroUso) document.getElementById('lista-negocios')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
+
+function chipUso(n) {
+    if (!actividadReservasCargada || n.es_tienda_externa === true) return '';
+    const [, texto, tono] = GRUPO_USO_POR_CLAVE[grupoUso(n)];
+    return chip(texto, tono);
+}
+
+// "Quien usa la app": cada casilla filtra la lista de abajo.
+function renderUsoApp(negocios) {
+    const cargando = !actividadReservasCargada;
+    const cuenta = cargando ? null : resumenGruposUso(negocios);
+    const casilla = ([clave, texto, tono]) => `
+        <button type="button" onclick="filtrarPorUso('${clave}')" aria-pressed="${filtroUso === clave}"
+            class="${filtroUso === clave ? 'bg-purple-50' : 'bg-white'} px-3 py-2.5 text-left hover:bg-gray-50 focus-visible:outline-offset-[-2px]">
+            <span class="flex items-center gap-1.5 text-xs text-gray-600">${punto(tono)}${texto}</span>
+            <span class="block mt-0.5 text-lg font-semibold text-gray-900 tabular-nums">${cargando ? '—' : cuenta[clave].salones}</span>
+            <span class="block text-xs text-gray-600 tabular-nums">${cargando ? '&nbsp;' : `${cuenta[clave].citas} citas en 30 d`}</span>
+        </button>`;
+    return `
+        <section class="mb-4" aria-labelledby="titulo-uso">
+            <h2 id="titulo-uso" class="mb-1 text-base font-semibold text-gray-900">Quién usa la app <span class="font-normal text-sm text-gray-600">· toca un grupo para ver sus salones</span></h2>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-px overflow-hidden rounded-lg border border-gray-200 bg-gray-200">
+                ${GRUPOS_USO.map(casilla).join('')}
+                <button type="button" onclick="filtrarPorUso('')" class="bg-white px-3 py-2.5 text-left hover:bg-gray-50 focus-visible:outline-offset-[-2px]">
+                    <span class="flex items-center gap-1.5 text-xs text-gray-600">Todos</span>
+                    <span class="block mt-0.5 text-lg font-semibold text-gray-900 tabular-nums">${negocios.length}</span>
+                    <span class="block text-xs text-gray-600">${filtroUso ? 'Quitar filtro' : 'Sin filtro'}</span>
+                </button>
+            </div>
+        </section>`;
+}
 
 const PLANTILLAS = {
     nuevo_salon: {
@@ -2871,6 +3048,8 @@ function renderHeader() {
                 ${kpi(stats.porVencer, 'Vencen en 7 días', { tono: 'ambar', accion: "abrirSeccion('cobros')" })}
             </div>
 
+            ${renderUsoApp(visibles)}
+
             ${renderBandejaHoy()}
 
             ${avisoErrorCarga('soporte')}${avisoErrorCarga('tiendas')}${avisoErrorCarga('reportes')}
@@ -2923,6 +3102,10 @@ function renderHeader() {
                     ${filtro('eliminados', 'Ocultos')}
                     ${filtro('archivados', 'Archivados')}
                 </div>
+                ${filtroUso ? `
+                    <p class="mt-2 text-sm text-purple-800">Mostrando: ${GRUPO_USO_POR_CLAVE[filtroUso][1]}. ${escapeHtml(GRUPO_USO_POR_CLAVE[filtroUso][3])}
+                        <button type="button" onclick="filtrarPorUso('')" class="underline underline-offset-2 font-medium">Ver todos</button>
+                    </p>` : ''}
                 ${filtroComercialActivo ? `
                     <p class="mt-2 text-sm text-purple-800">Mostrando un grupo del embudo comercial.
                         <button type="button" onclick="limpiarFiltroComercial()" class="underline underline-offset-2 font-medium">Ver todos</button>
@@ -3027,6 +3210,7 @@ function tarjetaNegocio(n, posicion) {
             <div class="flex flex-wrap items-center gap-2">
                 <h2 class="text-base font-semibold text-gray-900 break-words min-w-0">${nombreMostrado}</h2>
                 ${chip(estadoTexto, estadoTono, true)}
+                ${chipUso(n)}
                 ${badgeWizard(n)}
                 ${chipCumple(n)}
                 ${reservasHoy > 0 ? chip(`+${reservasHoy} hoy`, 'morado') : ''}
