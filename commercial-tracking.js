@@ -310,6 +310,9 @@ async function cargarSeguimientoComercial() {
         // corrio sql-crecimiento-comercial.sql; si no, siguen en el navegador.
         const { error: sinColumnas } = await window.supabase.from(COMMERCIAL_TABLE).select('marcado').limit(1);
         commercialState.marcasEnSupabase = !sinColumnas;
+        // Igual con "verificado" (sql-verificado.sql).
+        const { error: sinVerificado } = await window.supabase.from(COMMERCIAL_TABLE).select('verificado').limit(1);
+        commercialState.verificadoEnSupabase = !sinVerificado;
     } catch (error) {
         commercialState.persistence = 'local';
         console.warn('Seguimiento comercial en respaldo local:', error?.message || error);
@@ -333,6 +336,7 @@ function obtenerSeguimientoComercial(negocioId) {
         notas: '',
         marcado: false,
         oculto: false,
+        verificado: false,
         referido_por: '',
         testimonio: false,
         ultima_plantilla: '',
@@ -345,9 +349,16 @@ function obtenerSeguimientoComercial(negocioId) {
 const COMMERCIAL_CAMPOS_NUEVOS = ['marcado', 'oculto', 'referido_por', 'testimonio', 'ultima_plantilla'];
 
 async function commercialUpsert(payload) {
+    // Sin la columna "verificado" (sql-verificado.sql) no se manda ese campo,
+    // para que su falta no arrastre a las demas marcas.
+    if (commercialState.verificadoEnSupabase !== true) {
+        payload = { ...payload };
+        delete payload.verificado;
+    }
     let { error } = await window.supabase.from(COMMERCIAL_TABLE).upsert(payload, { onConflict: 'negocio_id' });
     if (error && /column|PGRST204/i.test(`${error.message} ${error.code}`)) {
         const base = { ...payload };
+        delete base.verificado;
         COMMERCIAL_CAMPOS_NUEVOS.forEach(campo => delete base[campo]);
         ({ error } = await window.supabase.from(COMMERCIAL_TABLE).upsert(base, { onConflict: 'negocio_id' }));
     }
@@ -744,6 +755,7 @@ window.hayFiltroComercialActivo = () => commercialState.filter !== 'todos';
 window.abrirSeguimientoComercial = abrirSeguimientoComercial;
 window.registrarContactoComercial = registrarContactoComercial;
 window.actualizarSeguimientoComercial = actualizarSeguimientoComercial;
+window.verificadoEnSupabase = () => commercialState.persistence === 'supabase' && commercialState.verificadoEnSupabase === true;
 window.marcasEnSupabase = () => commercialState.persistence === 'supabase' && commercialState.marcasEnSupabase === true;
 window.cerrarSeguimientoComercial = cerrarSeguimientoComercial;
 window.guardarSeguimientoComercial = guardarSeguimientoComercial;

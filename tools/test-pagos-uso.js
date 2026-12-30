@@ -19,6 +19,7 @@ const contexto = {
     PRECIO_MENSUAL: 1000,
     actividadPorNegocio: {},
     actividadReservasCargada: true,
+    verificadosLocal: [],
     auditoria: {},
     window: {},
 };
@@ -113,6 +114,9 @@ console.log('OK: fecha del siguiente pago, monto sugerido y grupos de uso');
     const { claseLimpieza } = contexto;
     const viejo = (id, estado, fecha, total, extra = {}, dias = 100) => ({ ...salon(id, estado, fecha, 0, 0, total, extra), dias_activo: dias });
     assert.equal(claseLimpieza(viejo('z1', 'trial', enDias(-80), 0)), 'limpiar_nunca');
+    contexto.verificadosLocal.push('z1');
+    assert.equal(claseLimpieza(viejo('z1', 'trial', enDias(-80), 0)), '', 'verificado: nunca entra en la limpieza');
+    contexto.verificadosLocal.length = 0;
     assert.equal(claseLimpieza(viejo('z2', 'trial', enDias(-10), 0, {}, 25)), '', 'menos de 30 dias de alta: no se toca');
     assert.equal(claseLimpieza(viejo('z3', 'activa', enDias(12), 0)), '', 'plan al dia: no se toca');
     assert.equal(claseLimpieza(viejo('z4', 'trial', enDias(5), 0)), '', 'prueba vigente: no se toca');

@@ -41,6 +41,8 @@ let reservasSemanaPorNegocio = {}; // citas con fecha en los ultimos 7 dias, por
 let actividadReservasCargada = false;
 let pendientesLocal = JSON.parse(localStorage.getItem('pendientes_admin')) || [];
 let eliminadosLocal = JSON.parse(localStorage.getItem('eliminados_admin')) || [];
+// Salones que Raudael ha comprobado que son reales. Se marca a mano.
+let verificadosLocal = JSON.parse(localStorage.getItem('verificados_admin')) || [];
 let ultimaVezEscrito = JSON.parse(localStorage.getItem('ultima_vez_escrito')) || {};
 
 // ==================== VERIFICAR ACCESO ====================
@@ -1572,6 +1574,10 @@ function negociosFiltrados() {
         resultados = resultados.filter(n => pendientesLocal.includes(n.id));
     } else if (filtroActual === 'eliminados') {
         resultados = resultados.filter(n => eliminadosLocal.includes(n.id));
+    } else if (filtroActual === 'verificados') {
+        resultados = resultados.filter(n => verificadosLocal.includes(n.id));
+    } else if (filtroActual === 'sin_verificar') {
+        resultados = resultados.filter(n => !verificadosLocal.includes(n.id));
     } else if (filtroActual !== 'todos' && filtroActual !== 'archivados') {
         resultados = resultados.filter(n => n.estado_suscripcion === filtroActual);
     }
@@ -1755,11 +1761,25 @@ function enlaceWhatsApp(n, texto = 'WhatsApp', plantilla = '') {
 // El nombre de un salon, tocable: abre su ficha con todo el detalle
 // (revision-negocios.js). En cualquier fila de Hoy, Cobros, ayuda o Revision.
 function nombreSalonTocable(n, clases = 'font-medium text-gray-900') {
-    const nombre = escapeHtml(n?.nombre || '(sin nombre)');
+    const nombre = escapeHtml(n?.nombre || '(sin nombre)') + (n?.id && verificadosLocal.includes(n.id) ? ' <span class="text-green-800" title="Verificado">✓</span>' : '');
     if (!n?.id || typeof window.abrirFichaSalon !== 'function') return `<span class="${clases} truncate">${nombre}</span>`;
     return `<button type="button" onclick="abrirFichaSalon(${jsArg(n.id)})" class="${clases} min-w-0 truncate text-left underline underline-offset-2 hover:text-purple-900">${nombre}</button>`;
 }
 window.nombreSalonTocable = nombreSalonTocable;
+
+// Casilla de "verificado": redonda, a la izquierda del nombre. Verde y con
+// palomita cuando Raudael ya comprobo que el salon es real.
+const PALOMITA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+function casillaVerificado(n) {
+    const si = verificadosLocal.includes(n.id);
+    return `<button type="button" onclick="window.toggleVerificado(${jsArg(n.id)})" aria-pressed="${si}"
+        aria-label="${si ? 'Verificado. Tocar para quitar la marca' : 'Marcar como verificado'}" title="${si ? 'Verificado' : 'Marcar como verificado'}"
+        class="inline-flex items-center justify-center shrink-0 rounded-full h-11 w-11">
+        <span class="inline-flex items-center justify-center rounded-full h-8 w-8 ${si ? 'bg-green-600 text-white' : 'bg-white border border-gray-300 text-white'}">${PALOMITA}</span></button>`;
+}
+function chipVerificado(n) {
+    return verificadosLocal.includes(n.id) ? chip('✓ Verificado', 'verde') : '';
+}
 
 function botonRegistrarPago(n, clases = BTN_PRI) {
     return `<button type="button" onclick="window.abrirModalPagadoHasta(${jsArg(n.id)}, ${jsArg(n.nombre)}, ${jsArg(fechaPagoDe(n) || '')})" class="${clases}">Registrar pago</button>`;
@@ -1928,6 +1948,8 @@ const GRUPO_LIMPIEZA_POR_CLAVE = Object.fromEntries(GRUPOS_LIMPIEZA.map(g => [g[
 
 function claseLimpieza(n) {
     if (!n || n.es_tienda_externa === true || n.archivado === true) return '';
+    // Un salon verificado como real nunca entra en la seleccion para borrar.
+    if (verificadosLocal.includes(n.id)) return '';
     // Sin la actividad de la base todos los salones parecerian vacios.
     if (!actividadReservasCargada || Object.keys(actividadPorNegocio).length === 0) return '';
     const alta = Number(n.dias_activo);
@@ -3095,6 +3117,8 @@ function renderHeader() {
         pendiente: visibles.filter(n => pendientesLocal.includes(n.id)).length,
         inactiva: visibles.filter(n => n.estado_suscripcion === 'inactiva').length,
         eliminados: visibles.filter(n => eliminadosLocal.includes(n.id)).length,
+        verificados: visibles.filter(n => verificadosLocal.includes(n.id)).length,
+        sin_verificar: visibles.filter(n => !verificadosLocal.includes(n.id)).length,
         archivados: negociosRservasRoma.filter(n => n.archivado === true).length
     };
 
@@ -3219,6 +3243,8 @@ function renderHeader() {
                     ${filtro('activa', 'Activos', 'verde')}
                     ${filtro('trial', 'En prueba', 'ambar')}
                     ${filtro('suspendida', 'Suspendidos', 'rojo')}
+                    ${filtro('verificados', 'Verificados', 'verde')}
+                    ${filtro('sin_verificar', 'Sin verificar')}
                     ${filtro('pendiente', 'Marcados', 'morado')}
                     ${filtro('inactiva', 'Bajas', 'gris')}
                     ${filtro('eliminados', 'Ocultos')}
@@ -3339,9 +3365,13 @@ function tarjetaNegocio(n, posicion, completa = false) {
         return `
         <article class="${UI.panel} px-4 py-3">
             <div class="flex flex-wrap items-center gap-2">
-                <h2 class="text-base font-semibold text-gray-900 break-words min-w-0">${hayFicha
-                    ? `<button type="button" onclick="abrirFichaSalon(${jsArg(n.id)})" class="text-left font-semibold underline underline-offset-2 hover:text-purple-900">${nombreMostrado}</button>`
-                    : nombreMostrado}</h2>
+                <div class="flex items-center gap-1 min-w-0">
+                    ${casillaVerificado(n)}
+                    <h2 class="text-base font-semibold text-gray-900 break-words min-w-0">${hayFicha
+                        ? `<button type="button" onclick="abrirFichaSalon(${jsArg(n.id)})" class="text-left font-semibold underline underline-offset-2 hover:text-purple-900">${nombreMostrado}</button>`
+                        : nombreMostrado}</h2>
+                </div>
+                ${chipVerificado(n)}
                 ${chip(estadoTexto, estadoTono, true)}
                 ${chipUso(n)}
                 ${n.configurado === true ? '' : badgeWizard(n)}
@@ -3367,7 +3397,11 @@ function tarjetaNegocio(n, posicion, completa = false) {
     return `
         <article class="${UI.panel} p-4">
             <div class="flex flex-wrap items-center gap-2">
-                <h2 class="text-base font-semibold text-gray-900 break-words min-w-0">${nombreMostrado}</h2>
+                <div class="flex items-center gap-1 min-w-0">
+                    ${casillaVerificado(n)}
+                    <h2 class="text-base font-semibold text-gray-900 break-words min-w-0">${nombreMostrado}</h2>
+                </div>
+                ${chipVerificado(n)}
                 ${chip(estadoTexto, estadoTono, true)}
                 ${chipUso(n)}
                 ${badgeWizard(n)}
@@ -3458,6 +3492,15 @@ function togglePendiente(id) {
     renderHeader();
 }
 
+function toggleVerificado(id) {
+    const index = verificadosLocal.indexOf(id);
+    if (index > -1) verificadosLocal.splice(index, 1);
+    else verificadosLocal.push(id);
+    localStorage.setItem('verificados_admin', JSON.stringify(verificadosLocal));
+    if (window.verificadoEnSupabase?.()) window.actualizarSeguimientoComercial(id, { verificado: verificadosLocal.includes(id) });
+    repintarPanel();
+}
+
 function toggleEliminado(id) {
     const index = eliminadosLocal.indexOf(id);
     if (index > -1) eliminadosLocal.splice(index, 1);
@@ -3478,8 +3521,26 @@ function toggleEliminado(id) {
 // Supabase: antes vivian solo en este navegador y en el movil no se veian.
 // Lo que ya estaba marcado aqui se sube una vez; despues manda Supabase.
 async function sincronizarMarcas() {
-    if (!window.marcasEnSupabase?.()) return;
     const seguimiento = id => window.obtenerSeguimientoComercial(id);
+    // "Verificado" tiene su propia columna (sql-verificado.sql): mientras no
+    // exista, la marca vive solo en este navegador.
+    if (window.verificadoEnSupabase?.()) {
+        // Lo marcado antes de existir la columna se sube una sola vez; despues
+        // manda Supabase, para que quitar la marca en otro aparato se respete.
+        let subidos = localStorage.getItem('verificados_subidos') === '1';
+        if (!subidos) {
+            subidos = true;
+            for (const id of verificadosLocal.filter(id => !seguimiento(id).verificado)) {
+                if (!await window.actualizarSeguimientoComercial(id, { verificado: true })) subidos = false;
+            }
+            if (subidos) localStorage.setItem('verificados_subidos', '1');
+        }
+        if (subidos) {
+            verificadosLocal = negociosData.filter(n => seguimiento(n.id).verificado === true).map(n => n.id);
+            localStorage.setItem('verificados_admin', JSON.stringify(verificadosLocal));
+        }
+    }
+    if (!window.marcasEnSupabase?.()) return;
     const subir = [
         ...pendientesLocal.filter(id => !seguimiento(id).marcado).map(id => [id, { marcado: true }]),
         ...eliminadosLocal.filter(id => !seguimiento(id).oculto).map(id => [id, { oculto: true }]),
@@ -3725,6 +3786,7 @@ window.logout = logout;
 window.cambiarOrden = cambiarOrden;
 window.togglePendiente = togglePendiente;
 window.toggleEliminado = toggleEliminado;
+window.toggleVerificado = toggleVerificado;
 window.notificarTurnosHoy = notificarTurnosHoy;
 window.notificarTurnosManana = notificarTurnosManana;
 // ==================== CARGAS SECUNDARIAS ====================
